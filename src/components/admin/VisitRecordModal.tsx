@@ -27,6 +27,7 @@ interface Visit {
 
 interface HistoryRecord {
   id: string;
+  student_name: string;
   visited_at: string;
   health_issue: string | null;
   treatment: string | null;
@@ -50,6 +51,53 @@ const toDatetimeLocal = (iso: string) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+// PostgREST가 함수를 찾지 못했을 때의 오류 코드 (새 DB 함수가 아직 배포되지 않은 경우)
+const FUNCTION_NOT_FOUND = new Set(["PGRST202", "42883"]);
+
+/**
+ * 이 방문과 같은 학생(학년도·학년·반·번호·이름)의 이전 방문 기록을 최근 순으로 최대 50건 가져온다.
+ * 학년·반·번호는 해마다, 드물게는 같은 해에도 다른 학생에게 쓰이므로 이름과 학년도까지 대조한다.
+ * 조회에 실패하면 null을 반환한다.
+ */
+async function loadStudentHistory(
+  teacherId: string,
+  visit: { id: string; student_grade: number; student_class: string; student_number: number; student_name: string; visited_at: string }
+): Promise<HistoryRecord[] | null> {
+  const visitDate = new Date(visit.visited_at);
+  const schoolYear = getSchoolYear(visitDate);
+  const { data, error } = await supabase.rpc("get_student_visits_in_range", {
+    p_teacher_id: teacherId,
+    p_grade: visit.student_grade,
+    p_class: visit.student_class,
+    p_number: visit.student_number,
+    p_name: visit.student_name,
+    p_start: getSchoolYearStart(schoolYear).toISOString(),
+    p_end: getSchoolYearEnd(schoolYear).toISOString(),
+    p_exclude_id: visit.id,
+    p_limit: 50,
+  });
+  if (!error) return (data || []) as unknown as HistoryRecord[];
+  if (!FUNCTION_NOT_FOUND.has(error.code)) return null;
+
+  // 새 DB 함수가 아직 배포되지 않은 경우에만: 기존 함수로 받아 와서 화면에서 거른다.
+  const fallback = await supabase.rpc("get_student_visits_decrypted", {
+    p_teacher_id: teacherId,
+    p_grade: visit.student_grade,
+    p_class: visit.student_class,
+    p_number: visit.student_number,
+    p_limit: 500,
+  });
+  if (fallback.error) return null;
+  return ((fallback.data || []) as unknown as HistoryRecord[])
+    .filter(
+      (v) =>
+        v.id !== visit.id &&
+        v.student_name === visit.student_name &&
+        isSameSchoolYear(new Date(v.visited_at), visitDate)
+    )
+    .slice(0, 50);
+}
+
 export default function VisitRecordModal({ open, onClose, visit, onSave, onDelete, teacherId }: Props) {
   const [healthIssue, setHealthIssue] = useState("");
   const [treatment, setTreatment] = useState("");
@@ -60,6 +108,7 @@ export default function VisitRecordModal({ open, onClose, visit, onSave, onDelet
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
 
   const fetchPresets = useCallback(async () => {
     if (!teacherId) return;
@@ -78,40 +127,17 @@ export default function VisitRecordModal({ open, onClose, visit, onSave, onDelet
     if (!visit || !teacherId) return;
     const requestId = ++historyRequestRef.current;
     setHistory([]);
+    setHistoryError(false);
     setHistoryLoading(true);
 
-    // 학년·반·번호는 해마다 다른 학생에게 쓰이므로, 이 방문과 같은 학년도 기록만 조회한다.
-    const visitDate = new Date(visit.visited_at);
-    const schoolYear = getSchoolYear(visitDate);
-    let records: HistoryRecord[];
-    const { data, error } = await supabase.rpc("get_student_visits_in_range", {
-      p_teacher_id: teacherId,
-      p_grade: visit.student_grade,
-      p_class: visit.student_class,
-      p_number: visit.student_number,
-      p_start: getSchoolYearStart(schoolYear).toISOString(),
-      p_end: getSchoolYearEnd(schoolYear).toISOString(),
-      p_exclude_id: visit.id,
-      p_limit: 50,
-    });
-    if (!error) {
-      records = (data || []) as unknown as HistoryRecord[];
-    } else {
-      // DB 함수가 아직 배포되지 않은 경우: 기존 함수로 받아 와서 화면에서 거른다.
-      const fallback = await supabase.rpc("get_student_visits_decrypted", {
-        p_teacher_id: teacherId,
-        p_grade: visit.student_grade,
-        p_class: visit.student_class,
-        p_number: visit.student_number,
-        p_limit: 500,
-      });
-      records = ((fallback.data || []) as unknown as HistoryRecord[])
-        .filter(v => v.id !== visit.id && isSameSchoolYear(new Date(v.visited_at), visitDate))
-        .slice(0, 50);
-    }
+    const records = await loadStudentHistory(teacherId, visit);
 
     if (requestId !== historyRequestRef.current) return;
-    setHistory(records);
+    if (records === null) {
+      setHistoryError(true);
+    } else {
+      setHistory(records);
+    }
     setHistoryLoading(false);
   }, [visit, teacherId]);
 
@@ -329,6 +355,13 @@ export default function VisitRecordModal({ open, onClose, visit, onSave, onDelet
               <h3 className="text-sm font-semibold mb-3">📋 이전 방문 기록</h3>
               {historyLoading ? (
                 <p className="text-xs text-muted-foreground">불러오는 중...</p>
+              ) : historyError ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-destructive">이전 방문 기록을 불러오지 못했습니다</p>
+                  <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={fetchHistory}>
+                    다시 시도
+                  </Button>
+                </div>
               ) : history.length === 0 ? (
                 <p className="text-xs text-muted-foreground">이전 방문 기록이 없습니다</p>
               ) : (

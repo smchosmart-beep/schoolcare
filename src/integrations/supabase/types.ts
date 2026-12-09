@@ -257,6 +257,7 @@ export type Database = {
           p_exclude_id?: string
           p_grade: number
           p_limit?: number
+          p_name: string
           p_number: number
           p_start: string
           p_teacher_id: string
