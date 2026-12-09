@@ -256,6 +256,37 @@ export type Database = {
           visited_at: string
         }[]
       }
+      get_student_visits_in_range: {
+        Args: {
+          p_class: string
+          p_end: string
+          p_exclude_id?: string
+          p_grade: number
+          p_limit?: number
+          p_name: string
+          p_number: number
+          p_start: string
+          p_teacher_id: string
+        }
+        Returns: {
+          created_at: string
+          health_issue: string
+          id: string
+          medication: string
+          self_treatment_item: string
+          status: string
+          student_class: string
+          student_grade: number
+          student_name: string
+          student_number: number
+          teacher_id: string
+          temperature: string
+          treatment: string
+          updated_at: string
+          visit_type: string
+          visited_at: string
+        }[]
+      }
       get_visits_decrypted: {
         Args: {
           p_end_date?: string
