@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Settings, ChevronDown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { format } from "date-fns";
-import { isSameSchoolYear } from "@/lib/schoolYear";
+import { getSchoolYear, getSchoolYearStart, getSchoolYearEnd, isSameSchoolYear } from "@/lib/schoolYear";
 import QuickInputSettings, { type Preset } from "./QuickInputSettings";
 
 interface Visit {
@@ -71,23 +71,47 @@ export default function VisitRecordModal({ open, onClose, visit, onSave, onDelet
     if (data) setPresets(data);
   }, [teacherId]);
 
+  // 창을 닫거나 다른 방문을 열면 값이 바뀐다. 늦게 도착한 이전 요청의 응답은 버린다.
+  const historyRequestRef = useRef(0);
+
   const fetchHistory = useCallback(async () => {
     if (!visit || !teacherId) return;
+    const requestId = ++historyRequestRef.current;
+    setHistory([]);
     setHistoryLoading(true);
-    const { data } = await supabase.rpc("get_student_visits_decrypted", {
+
+    // 학년·반·번호는 해마다 다른 학생에게 쓰이므로, 이 방문과 같은 학년도 기록만 조회한다.
+    const visitDate = new Date(visit.visited_at);
+    const schoolYear = getSchoolYear(visitDate);
+    let records: HistoryRecord[];
+    const { data, error } = await supabase.rpc("get_student_visits_in_range", {
       p_teacher_id: teacherId,
       p_grade: visit.student_grade,
       p_class: visit.student_class,
       p_number: visit.student_number,
-      // 학년도 구분 없이 학년·반·번호로만 조회되므로 넉넉히 받아온 뒤,
-      // 이 방문과 같은 학년도 기록만 남긴다 (작년 같은 번호 학생의 기록이 섞이지 않도록).
-      p_limit: 500,
+      p_start: getSchoolYearStart(schoolYear).toISOString(),
+      p_end: getSchoolYearEnd(schoolYear).toISOString(),
+      p_exclude_id: visit.id,
+      p_limit: 50,
     });
-    const visitDate = new Date(visit.visited_at);
-    const filtered = ((data || []) as unknown as HistoryRecord[])
-      .filter(v => v.id !== visit.id && isSameSchoolYear(new Date(v.visited_at), visitDate))
-      .slice(0, 50);
-    setHistory(filtered);
+    if (!error) {
+      records = (data || []) as unknown as HistoryRecord[];
+    } else {
+      // DB 함수가 아직 배포되지 않은 경우: 기존 함수로 받아 와서 화면에서 거른다.
+      const fallback = await supabase.rpc("get_student_visits_decrypted", {
+        p_teacher_id: teacherId,
+        p_grade: visit.student_grade,
+        p_class: visit.student_class,
+        p_number: visit.student_number,
+        p_limit: 500,
+      });
+      records = ((fallback.data || []) as unknown as HistoryRecord[])
+        .filter(v => v.id !== visit.id && isSameSchoolYear(new Date(v.visited_at), visitDate))
+        .slice(0, 50);
+    }
+
+    if (requestId !== historyRequestRef.current) return;
+    setHistory(records);
     setHistoryLoading(false);
   }, [visit, teacherId]);
 
@@ -96,6 +120,10 @@ export default function VisitRecordModal({ open, onClose, visit, onSave, onDelet
       fetchPresets();
       fetchHistory();
     }
+    return () => {
+      // 닫힘·방문 변경 시 진행 중인 조회를 무효화한다.
+      historyRequestRef.current++;
+    };
   }, [open, fetchPresets, fetchHistory]);
 
   useEffect(() => {

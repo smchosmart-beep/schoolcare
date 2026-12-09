@@ -2,8 +2,7 @@ import { useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { format, addMinutes } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
-import { addStudent } from "@/lib/students";
-import { getSchoolYear } from "@/lib/schoolYear";
+import { syncRosterFromJournal } from "@/lib/rosterSync";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { FileUp, Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -112,28 +111,9 @@ export default function NeisImport({ teacherId }: { teacherId: string }) {
       );
       const skipped = rows.length - toInsert.length;
 
-      // 로컬 학생 명단 동기화
-      // 명단에는 학년도 구분이 없으므로, 이번 학년도 기록에 나온 학생만 추가한다.
-      // (전년도 일지의 학생을 넣으면 올해 같은 학년·반·번호 자리를 차지해 새 학생 등록이 막힌다)
-      const currentSchoolYear = getSchoolYear(new Date());
-      let studentsAdded = 0;
-      let studentsConflicted = 0;
-      const pastYearStudents = new Set<string>();
-      const seen = new Set<string>();
-      for (const r of rows) {
-        const key = `${r.grade}|${r.cls}|${r.num}`;
-        if (getSchoolYear(new Date(`${r.date}T00:00:00`)) !== currentSchoolYear) {
-          pastYearStudents.add(`${key}|${r.name}`);
-          continue;
-        }
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (addStudent({ grade: r.grade, class: r.cls, number: r.num, name: r.name }).success) {
-          studentsAdded++;
-        } else {
-          studentsConflicted++;
-        }
-      }
+      // 로컬 학생 명단 동기화 (이번 학년도 기록의 학생만)
+      const roster = syncRosterFromJournal(rows);
+      const studentsAdded = roster.added;
 
       const chunk = 500;
       let inserted = 0;
@@ -161,11 +141,11 @@ export default function NeisImport({ teacherId }: { teacherId: string }) {
           (skipped ? `, 중복 ${skipped}건 건너뜀` : "") +
           (studentsAdded ? `, 학생 ${studentsAdded}명 명단 추가` : "")
       );
-      if (pastYearStudents.size || studentsConflicted) {
+      if (roster.pastYear || roster.conflicted) {
         toast.info(
           [
-            pastYearStudents.size ? `지난 학년도 기록의 학생 ${pastYearStudents.size}명은 명단에 추가하지 않았습니다.` : "",
-            studentsConflicted ? `같은 학년·반·번호가 이미 명단에 있는 학생 ${studentsConflicted}명은 건너뛰었습니다.` : "",
+            roster.pastYear ? `지난 학년도 기록의 학생 ${roster.pastYear}명은 명단에 추가하지 않았습니다.` : "",
+            roster.conflicted ? `같은 학년·반·번호에 다른 학생이 이미 있어 ${roster.conflicted}명은 명단에 추가하지 않았습니다.` : "",
           ]
             .filter(Boolean)
             .join(" ")
