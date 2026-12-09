@@ -108,6 +108,16 @@ describe("VisitRecordModal 이전 방문 기록", () => {
     expect(screen.getByText(/재시도기록/)).toBeInTheDocument();
   });
 
+  it("함수 내부 오류(42883)는 미배포로 보지 않고 오류와 다시 시도를 보여 준다", async () => {
+    render(<VisitRecordModal {...props} open visit={visit("a", 66)} />);
+    await act(async () =>
+      rpcCalls[0].resolve({ data: null, error: { code: "42883", message: "function extensions.dearmor(text) does not exist" } })
+    );
+    expect(rpcCalls.some((c) => c.fn === "get_student_visits_decrypted")).toBe(false);
+    expect(screen.getByText("이전 방문 기록을 불러오지 못했습니다")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "다시 시도" })).toBeInTheDocument();
+  });
+
   it("대체 경로의 기존 함수도 실패하면 오류를 보여 준다", async () => {
     render(<VisitRecordModal {...props} open visit={visit("a", 66)} />);
     await act(async () => rpcCalls[0].resolve({ data: null, error: { code: "PGRST202", message: "not found" } }));

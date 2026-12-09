@@ -51,8 +51,9 @@ const toDatetimeLocal = (iso: string) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-// PostgREST가 함수를 찾지 못했을 때의 오류 코드 (새 DB 함수가 아직 배포되지 않은 경우)
-const FUNCTION_NOT_FOUND = new Set(["PGRST202", "42883"]);
+// PostgREST가 요청한 RPC 함수를 찾지 못했을 때의 오류 코드 (새 DB 함수가 아직 배포되지 않은 경우).
+// PostgreSQL의 42883은 함수 내부에서 호출한 다른 함수가 없을 때도 나므로 대체 조건에 넣지 않는다.
+const RPC_NOT_FOUND = "PGRST202";
 
 /**
  * 이 방문과 같은 학생(학년도·학년·반·번호·이름)의 이전 방문 기록을 최근 순으로 최대 50건 가져온다.
@@ -77,7 +78,7 @@ async function loadStudentHistory(
     p_limit: 50,
   });
   if (!error) return (data || []) as unknown as HistoryRecord[];
-  if (!FUNCTION_NOT_FOUND.has(error.code)) return null;
+  if (error.code !== RPC_NOT_FOUND) return null;
 
   // 새 DB 함수가 아직 배포되지 않은 경우에만: 기존 함수로 받아 와서 화면에서 거른다.
   const fallback = await supabase.rpc("get_student_visits_decrypted", {
