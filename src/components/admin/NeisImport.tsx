@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { format, addMinutes } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
-import { addStudent } from "@/lib/students";
+import { syncRosterFromJournal } from "@/lib/rosterSync";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { FileUp, Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -111,17 +111,9 @@ export default function NeisImport({ teacherId }: { teacherId: string }) {
       );
       const skipped = rows.length - toInsert.length;
 
-      // 로컬 학생 명단 동기화
-      let studentsAdded = 0;
-      const seen = new Set<string>();
-      for (const r of rows) {
-        const key = `${r.grade}|${r.cls}|${r.num}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (addStudent({ grade: r.grade, class: r.cls, number: r.num, name: r.name }).success) {
-          studentsAdded++;
-        }
-      }
+      // 로컬 학생 명단 동기화 (이번 학년도 기록의 학생만)
+      const roster = syncRosterFromJournal(rows);
+      const studentsAdded = roster.added;
 
       const chunk = 500;
       let inserted = 0;
@@ -149,6 +141,16 @@ export default function NeisImport({ teacherId }: { teacherId: string }) {
           (skipped ? `, 중복 ${skipped}건 건너뜀` : "") +
           (studentsAdded ? `, 학생 ${studentsAdded}명 명단 추가` : "")
       );
+      if (roster.pastYear || roster.conflicted) {
+        toast.info(
+          [
+            roster.pastYear ? `지난 학년도 기록의 학생 ${roster.pastYear}명은 명단에 추가하지 않았습니다.` : "",
+            roster.conflicted ? `같은 학년·반·번호에 다른 학생이 이미 있어 ${roster.conflicted}명은 명단에 추가하지 않았습니다.` : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
+      }
       setRows([]);
     } catch (err: any) {
       toast.error("이관 중 오류: " + (err?.message ?? "알 수 없는 오류"));
@@ -161,7 +163,7 @@ export default function NeisImport({ teacherId }: { teacherId: string }) {
     <div className="rounded-2xl border bg-card p-6 shadow-sm">
       <h2 className="mb-2 text-lg font-semibold text-foreground">NEIS 보건일지 가져오기</h2>
       <p className="mb-6 text-sm text-muted-foreground">
-        NEIS에서 내려받은 보건일지 엑셀을 업로드하면 방문 기록을 날짜별로 가져오고, 등장한 학생을 명단에도 함께 등록합니다.
+        NEIS에서 내려받은 보건일지 엑셀을 업로드하면 방문 기록을 날짜별로 가져오고, 이번 학년도 기록에 등장한 학생을 명단에도 함께 등록합니다.
       </p>
 
       <div className="flex flex-wrap items-center gap-3">
