@@ -9,6 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Settings, ChevronDown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { format } from "date-fns";
+import { isSameSchoolYear } from "@/lib/schoolYear";
 import QuickInputSettings, { type Preset } from "./QuickInputSettings";
 
 interface Visit {
@@ -78,9 +79,14 @@ export default function VisitRecordModal({ open, onClose, visit, onSave, onDelet
       p_grade: visit.student_grade,
       p_class: visit.student_class,
       p_number: visit.student_number,
-      p_limit: 51, // 현재 기록 제외 후 최대 50건
+      // 학년도 구분 없이 학년·반·번호로만 조회되므로 넉넉히 받아온 뒤,
+      // 이 방문과 같은 학년도 기록만 남긴다 (작년 같은 번호 학생의 기록이 섞이지 않도록).
+      p_limit: 500,
     });
-    const filtered = ((data || []) as unknown as HistoryRecord[]).filter(v => v.id !== visit.id);
+    const visitDate = new Date(visit.visited_at);
+    const filtered = ((data || []) as unknown as HistoryRecord[])
+      .filter(v => v.id !== visit.id && isSameSchoolYear(new Date(v.visited_at), visitDate))
+      .slice(0, 50);
     setHistory(filtered);
     setHistoryLoading(false);
   }, [visit, teacherId]);
