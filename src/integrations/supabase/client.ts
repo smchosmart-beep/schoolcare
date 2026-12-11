@@ -3,8 +3,14 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+// The hosted build can inject a gateway URL even after the project's .env is restored.
+const isPublishedSchoolcare = window.location.hostname === 'schoolcare.lovable.app';
+const SUPABASE_URL = isPublishedSchoolcare
+  ? 'https://mzbxyljgcrixjyfmqbue.supabase.co'
+  : import.meta.env.VITE_SUPABASE_URL;
+const SUPABASE_PUBLISHABLE_KEY = isPublishedSchoolcare
+  ? 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im16Ynh5bGpnY3JpeGp5Zm1xYnVlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU1MjI0NDIsImV4cCI6MjA5MTA5ODQ0Mn0.-fx3rQJLWndZQKVfDQrlXu8zytaKameoG267Vyty3xQ'
+  : import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
